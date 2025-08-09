@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+  <title>@axxlhttp Leaked mu$ic</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      background: #121212;
+      color: white;
+      margin: 0;
+    }
+    header {
+      background: #1db954;
+      padding: 15px;
+      text-align: center;
+      font-size: 24px;
+      font-weight: bold;
+    }
+    form {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+      padding: 20px;
+      background: #181818;
+    }
+    input, button {
+      padding: 10px;
+      border: none;
+      border-radius: 5px;
+    }
+    button {
+      background: #1db954;
+      color: white;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .song-list {
+      padding: 20px;
+    }
+    .song-item {
+      display: flex;
+      align-items: center;
+      gap: 15px;
+      padding: 10px;
+      border-bottom: 1px solid #333;
+    }
+    .song-item img {
+      width: 60px;
+      height: 60px;
+      object-fit: cover;
+      border-radius: 5px;
+    }
+    .player {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      background: #181818;
+      padding: 10px;
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+    .progress {
+      flex: 1;
+    }
+  </style>
+</head>
+<body>
+  <header>@axxlhttp Leaked mu$ic</header>
+
+  <form id="uploadForm">
+    <input type="file" id="audioFile" accept="audio/*" multiple required />
+    <button type="submit">Subir Canciones</button>
+  </form>
+
+  <div class="song-list" id="songList"></div>
+
+  <div class="player">
+    <button id="prevBtn">⏮</button>
+    <button id="playPauseBtn">▶</button>
+    <button id="nextBtn">⏭</button>
+    <input type="range" id="progressBar" class="progress" value="0" max="100"/>
+  </div>
+
+  <!-- Librería para leer metadatos MP3 -->
+  <script src="https://cdn.jsdelivr.net/npm/jsmediatags@3.9.7/dist/jsmediatags.min.js"></script>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-app.js";
+    import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-storage.js";
+    import { getFirestore, collection, addDoc, getDocs } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-firestore.js";
+    import { getAuth, signInAnonymously } from "https://www.gstatic.com/firebasejs/9.22.2/firebase-auth.js";
+
+    // 🔹 Configura tu Firebase aquí
+    const firebaseConfig = {
+      apiKey: "TU_API_KEY",
+      authDomain: "TU_PROJECT.firebaseapp.com",
+      projectId: "TU_PROJECT_ID",
+      storageBucket: "TU_BUCKET.appspot.com",
+      messagingSenderId: "TU_SENDER_ID",
+      appId: "TU_APP_ID"
+    };
+
+    const app = initializeApp(firebaseConfig);
+    const storage = getStorage(app);
+    const db = getFirestore(app);
+    const auth = getAuth(app);
+    signInAnonymously(auth);
+
+    const uploadForm = document.getElementById("uploadForm");
+    const songList = document.getElementById("songList");
+
+    let currentSongIndex = 0;
+    let songs = [];
+    const audio = new Audio();
+    const playPauseBtn = document.getElementById("playPauseBtn");
+    const progressBar = document.getElementById("progressBar");
+    const prevBtn = document.getElementById("prevBtn");
+    const nextBtn = document.getElementById("nextBtn");
+
+    async function loadSongs() {
+      songList.innerHTML = "";
+      const querySnapshot = await getDocs(collection(db, "songs"));
+      songs = [];
+      querySnapshot.forEach(doc => {
+        const data = doc.data();
+        songs.push(data);
+        addSongToList(data, songs.length - 1);
+      });
+    }
+
+    function addSongToList(data, index) {
+      const item = document.createElement("div");
+      item.classList.add("song-item");
+      item.innerHTML = `
+        <img src="${data.coverURL}" />
+        <div>
+          <div><b>${data.name}</b></div>
+          <div>${data.artist}</div>
+        </div>
+        <button onclick="playSong(${index})">▶</button>
+      `;
+      songList.appendChild(item);
+    }
+
+    uploadForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const files = document.getElementById("audioFile").files;
+
+      for (let file of files) {
+        await new Promise((resolve) => {
+          jsmediatags.read(file, {
+            onSuccess: async (tag) => {
+              const name = tag.tags.title || file.name;
+              const artist = tag.tags.artist || "Desconocido";
+
+              let coverURL = "";
+              if (tag.tags.picture) {
+                const pic = tag.tags.picture;
+                const byteArray = new Uint8Array(pic.data);
+                const blob = new Blob([byteArray], { type: pic.format });
+                const coverRef = ref(storage, `covers/${Date.now()}_${file.name}.jpg`);
+                await uploadBytes(coverRef, blob);
+                coverURL = await getDownloadURL(coverRef);
+              }
+
+              const audioRef = ref(storage, `songs/${Date.now()}_${file.name}`);
+              await uploadBytes(audioRef, file);
+              const audioURL = await getDownloadURL(audioRef);
+
+              const songData = { name, artist, coverURL, audioURL };
+              await addDoc(collection(db, "songs"), songData);
+
+              songs.push(songData);
+              addSongToList(songData, songs.length - 1);
+
+              resolve();
+            },
+            onError: (error) => {
+              console.error("Error leyendo etiquetas:", error);
+              resolve();
+            }
+          });
+        });
+      }
+
+      uploadForm.reset();
+    });
+
+    window.playSong = function(index) {
+      currentSongIndex = index;
+      audio.src = songs[index].audioURL;
+      audio.play();
+      playPauseBtn.textContent = "⏸";
+    };
+
+    playPauseBtn.addEventListener("click", () => {
+      if (audio.paused) {
+        audio.play();
+        playPauseBtn.textContent = "⏸";
+      } else {
+        audio.pause();
+        playPauseBtn.textContent = "▶";
+      }
+    });
+
+    prevBtn.addEventListener("click", () => {
+      currentSongIndex = (currentSongIndex - 1 + songs.length) % songs.length;
+      window.playSong(currentSongIndex);
+    });
+
+    nextBtn.addEventListener("click", () => {
+      currentSongIndex = (currentSongIndex + 1) % songs.length;
+      window.playSong(currentSongIndex);
+    });
+
+    audio.addEventListener("timeupdate", () => {
+      progressBar.value = (audio.currentTime / audio.duration) * 100 || 0;
+    });
+
+    progressBar.addEventListener("input", () => {
+      audio.currentTime = (progressBar.value / 100) * audio.duration;
+    });
+
+    loadSongs();
+  </script>
+</body>
+</html>
